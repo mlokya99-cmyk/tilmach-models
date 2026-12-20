@@ -1,0 +1,5 @@
+The NLLB-200 model weights (and the ONNX files derived from them in this repository's releases)
+are by Meta AI and are licensed under Creative Commons Attribution-NonCommercial 4.0 International
+(CC-BY-NC-4.0): https://creativecommons.org/licenses/by-nc/4.0/legalcode
+
+The export scripts in tools/ are provided as-is.

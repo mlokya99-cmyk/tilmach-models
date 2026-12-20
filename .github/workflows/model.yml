@@ -1,0 +1,68 @@
+name: NLLB model files
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Hugging Face model id
+        default: facebook/nllb-200-distilled-600M
+      tag:
+        description: Short name for the release
+        default: nllb600m
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HF_HOME: /mnt/work/hf
+      OUT: /mnt/work/out
+      MODEL: ${{ inputs.model || 'facebook/nllb-200-distilled-600M' }}
+      TAG: ${{ inputs.tag || 'nllb600m' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - name: Add swap (the export needs more memory than the runner has)
+        run: |
+          df -h / /mnt || true
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /mnt/swapfile2 && sudo chmod 600 /mnt/swapfile2 && sudo mkswap /mnt/swapfile2 && sudo swapon /mnt/swapfile2
+          sudo mkdir -p /mnt/work && sudo chown $USER /mnt/work
+          free -g
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install --quiet "torch==2.5.1" "transformers==4.46.3" "optimum[onnxruntime]==1.23.3" "onnxruntime==1.20.1" \
+            "numpy<2" accelerate onnxscript sentencepiece protobuf --extra-index-url https://download.pytorch.org/whl/cpu
+          python -c "import torch, transformers, optimum, onnxruntime; print(torch.__version__, transformers.__version__, onnxruntime.__version__)"
+      - name: Export, quantize, test
+        run: |
+          python tools/model/export_nllb.py 2>&1 | grep -v TracerWarning
+          exit ${PIPESTATUS[0]}
+      - name: Show results
+        run: |
+          ls -la $OUT/$TAG $OUT/$TAG/int8
+          cat $OUT/$TAG/report.json | head -c 6000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TAG }}-results
+          path: |
+            /mnt/work/out/${{ env.TAG }}/*.json
+            /mnt/work/out/${{ env.TAG }}/int8/*.tsv
+            /mnt/work/out/${{ env.TAG }}/int8/*.json
+      - name: Upload model files to a release of this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" --title "NLLB model files ($TAG)" \
+            --notes "Meta NLLB-200 ($MODEL), ONNX int8. License: CC-BY-NC-4.0 (non-commercial)." \
+            $OUT/$TAG/int8/encoder_model.onnx $OUT/$TAG/int8/decoder_model_merged.onnx \
+            $OUT/$TAG/int8/nllb-vocab.tsv $OUT/$TAG/int8/nllb-langs.json $OUT/$TAG/eval.json $OUT/$TAG/tokenizer-vectors.json
